@@ -96,9 +96,8 @@ class AuthIntegrationTest {
 	void validTokenPassesSecurity() throws Exception {
 		TestAuth.Session session = TestAuth.registerAndLogin(mvc, TestAuth.uniqueEmail());
 
-		// No controller exists yet for this path: a valid token gets past security to a 404.
 		mvc.perform(get("/api/accounts").header("Authorization", session.bearer()))
-			.andExpect(status().isNotFound());
+			.andExpect(status().isOk());
 	}
 
 	@Test
