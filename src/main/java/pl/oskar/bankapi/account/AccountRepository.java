@@ -12,4 +12,6 @@ public interface AccountRepository extends JpaRepository<Account, UUID> {
 
 	List<Account> findAllByUserIdOrderByCreatedAtAscIdAsc(UUID userId);
 
+	Optional<Account> findByKindAndCurrency(AccountKind kind, Currency currency);
+
 }

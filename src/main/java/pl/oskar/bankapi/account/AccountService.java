@@ -8,14 +8,18 @@ import org.springframework.transaction.annotation.Transactional;
 
 import pl.oskar.bankapi.account.dto.AccountResponse;
 import pl.oskar.bankapi.common.NotFoundException;
+import pl.oskar.bankapi.ledger.LedgerEntryRepository;
 
 @Service
 public class AccountService {
 
 	private final AccountRepository accounts;
 
-	public AccountService(AccountRepository accounts) {
+	private final LedgerEntryRepository entries;
+
+	public AccountService(AccountRepository accounts, LedgerEntryRepository entries) {
 		this.accounts = accounts;
+		this.entries = entries;
 	}
 
 	@Transactional
@@ -44,8 +48,8 @@ public class AccountService {
 	}
 
 	private AccountResponse toResponse(Account account) {
-		// Balance comes from the ledger, which arrives in a later task; until then it is 0.
-		return new AccountResponse(account.getId(), account.getCurrency(), 0L, account.getCreatedAt());
+		long balance = entries.balanceOf(account.getId());
+		return new AccountResponse(account.getId(), account.getCurrency(), balance, account.getCreatedAt());
 	}
 
 }
