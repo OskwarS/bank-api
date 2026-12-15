@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:17
+    container_name: bank-api-postgres
+    environment:
+      POSTGRES_DB: bankapi
+      POSTGRES_USER: bankapi
+      POSTGRES_PASSWORD: bankapi
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bankapi -d bankapi"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres-data:
