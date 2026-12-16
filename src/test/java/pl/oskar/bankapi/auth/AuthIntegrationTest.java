@@ -148,6 +148,32 @@ class AuthIntegrationTest {
 			.andExpect(status().isBadRequest());
 	}
 
+	/** BCrypt's limit is 72 bytes, not characters: 40 x "ż" is 40 characters but 80 bytes in UTF-8. */
+	@Test
+	void passwordOver72BytesReturns400() throws Exception {
+		String email = TestAuth.uniqueEmail();
+		mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+			.content(TestAuth.credentials(email, "ż".repeat(40))))
+			.andExpect(status().isBadRequest())
+			.andExpect(jsonPath("$.status").value(400));
+		// Exactly 72 bytes is still fine.
+		mvc.perform(post("/api/auth/register").contentType(MediaType.APPLICATION_JSON)
+			.content(TestAuth.credentials(email, "ż".repeat(36))))
+			.andExpect(status().isCreated());
+	}
+
+	@Test
+	void overlongPasswordOnLoginReturns401() throws Exception {
+		String email = TestAuth.uniqueEmail();
+		TestAuth.registerAndLogin(mvc, email);
+
+		for (String who : new String[] { email, TestAuth.uniqueEmail() }) {
+			mvc.perform(post("/api/auth/login").contentType(MediaType.APPLICATION_JSON)
+				.content(TestAuth.credentials(who, "x".repeat(100))))
+				.andExpect(status().isUnauthorized());
+		}
+	}
+
 	@Test
 	void healthIsPublic() throws Exception {
 		mvc.perform(get("/actuator/health")).andExpect(status().isOk());
