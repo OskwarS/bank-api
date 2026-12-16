@@ -13,14 +13,19 @@ import org.springframework.web.bind.annotation.RestController;
 
 import pl.oskar.bankapi.ledger.dto.DepositRequest;
 import pl.oskar.bankapi.ledger.dto.DepositResponse;
+import pl.oskar.bankapi.ledger.dto.TransferRequest;
+import pl.oskar.bankapi.ledger.dto.TransferResponse;
 
 @RestController
 public class LedgerController {
 
 	private final DepositService depositService;
 
-	public LedgerController(DepositService depositService) {
+	private final TransferService transferService;
+
+	public LedgerController(DepositService depositService, TransferService transferService) {
 		this.depositService = depositService;
+		this.transferService = transferService;
 	}
 
 	@PostMapping("/api/accounts/{id}/deposits")
@@ -29,6 +34,15 @@ public class LedgerController {
 			@Valid @RequestBody DepositRequest request) {
 		UUID transactionId = depositService.deposit(UUID.fromString(auth.getName()), id, request.amountMinor());
 		return new DepositResponse(transactionId, id, request.amountMinor());
+	}
+
+	@PostMapping("/api/transfers")
+	@ResponseStatus(HttpStatus.CREATED)
+	public TransferResponse transfer(Authentication auth, @Valid @RequestBody TransferRequest request) {
+		UUID transactionId = transferService.transfer(UUID.fromString(auth.getName()), request.fromAccountId(),
+				request.toAccountId(), request.amountMinor());
+		return new TransferResponse(transactionId, request.fromAccountId(), request.toAccountId(),
+				request.amountMinor());
 	}
 
 }
