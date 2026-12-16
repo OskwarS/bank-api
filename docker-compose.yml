@@ -16,5 +16,22 @@ services:
       timeout: 3s
       retries: 10
 
+  # The API itself. Starts only with: docker compose --profile full up --build
+  app:
+    build: .
+    container_name: bank-api-app
+    profiles: ["full"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/bankapi
+      DB_USERNAME: bankapi
+      DB_PASSWORD: bankapi
+      # Demo value. In a real deployment the secret comes from a secret store, never from git.
+      JWT_SECRET: docker-demo-secret-change-me-0123456789abcdef
+    ports:
+      - "8080:8080"
+
 volumes:
   postgres-data:
