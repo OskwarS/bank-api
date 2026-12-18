@@ -217,5 +217,3 @@ services directly. They cover:
 
 To show that the concurrency tests can fail, they were checked by breaking the code on purpose:
 removing the locks, or locking in the wrong order.
-
-More detail on every decision is in [docs/INTERVIEW-NOTES.md](docs/INTERVIEW-NOTES.md).
