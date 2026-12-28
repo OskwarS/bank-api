@@ -1,65 +1,68 @@
 # bank-api
 
-A REST API for bank accounts and money transfers, built with Java 21 and Spring Boot 4.
-Every balance comes from a **double-entry ledger**. Transfers are **idempotent** and **safe under
-concurrency**, and users authenticate with **JWT**.
+REST API do obsługi kont bankowych i przelewów, napisane w Javie 21 i Spring Boot 4.
+Każde saldo wynika z **księgi podwójnego zapisu**. Przelewy są **idempotentne** i **bezpieczne
+przy równoczesnych żądaniach**, a użytkownicy uwierzytelniają się tokenem **JWT**.
 
 ![CI](https://github.com/OskwarS/bank-api/actions/workflows/ci.yml/badge.svg)
 
-## Tech stack
+## Technologie
 
 Java 21 · Spring Boot 4.2 (Web MVC, Data JPA, Security / OAuth2 resource server) · PostgreSQL 17 ·
 Flyway · JUnit 5 · Testcontainers · Docker · GitHub Actions
 
-## Run it
+## Uruchomienie
 
-You need Docker.
+Potrzebny jest Docker.
 
 ```bash
 docker compose --profile full up --build
 ```
 
-This starts PostgreSQL and the API on <http://localhost:8080>. To check that it is up:
-`curl localhost:8080/actuator/health` returns `{"status":"UP",...}`.
+Ta komenda uruchamia PostgreSQL i API pod adresem <http://localhost:8080>. Czy aplikacja działa,
+sprawdzisz poleceniem `curl localhost:8080/actuator/health`: powinno zwrócić
+`{"status":"UP",...}`.
 
-To develop from the IDE, start only the database with `docker compose up -d`. Then run
-`BankApiApplication`, or `TestBankApiApplication` to use a throwaway Testcontainers database.
+Do pracy w IDE uruchom samą bazę poleceniem `docker compose up -d`. Potem uruchom
+`BankApiApplication` albo `TestBankApiApplication`; ta druga korzysta z tymczasowej bazy z
+Testcontainers.
 
-To run the tests (Docker must be running):
+Testy (Docker musi być uruchomiony):
 
 ```bash
 ./mvnw verify
 ```
 
-### Configuration
+### Konfiguracja
 
-| Env variable | Default | Meaning |
+| Zmienna środowiskowa | Domyślnie | Znaczenie |
 |---|---|---|
-| `DB_URL` | `jdbc:postgresql://localhost:5433/bankapi` | JDBC URL |
-| `DB_USERNAME` / `DB_PASSWORD` | `bankapi` / `bankapi` | database credentials |
-| `JWT_SECRET` | dev-only value | HS256 signing key, at least 32 bytes |
-| `JWT_TTL_MINUTES` | `60` | token lifetime |
+| `DB_URL` | `jdbc:postgresql://localhost:5433/bankapi` | adres JDBC bazy |
+| `DB_USERNAME` / `DB_PASSWORD` | `bankapi` / `bankapi` | dane logowania do bazy |
+| `JWT_SECRET` | wartość deweloperska | klucz podpisu HS256, co najmniej 32 bajty |
+| `JWT_TTL_MINUTES` | `60` | czas ważności tokenu w minutach |
 
-## Architecture
+## Architektura
 
-The code has one package per feature (`auth`, `account`, `ledger`, `common`). Each package has
-its own controller, service and repository layers. Entities never leave the service layer; the
-API speaks DTOs, and every error comes back as RFC 9457 `ProblemDetail` JSON.
+Kod jest podzielony na pakiety według funkcji: `auth`, `account`, `ledger` i `common`. Każdy
+pakiet ma własne warstwy kontrolera, serwisu i repozytorium. Encje nigdy nie wychodzą poza
+warstwę serwisów. API przyjmuje i zwraca obiekty DTO, a każdy błąd wraca jako JSON w formacie
+`ProblemDetail` (RFC 9457).
 
-### The ledger
+### Księga (ledger)
 
-The database never stores a balance. A balance is the **sum of the account's ledger entries**.
-Every operation is one `ledger_transaction` with entries that **sum to zero**, so money can only
-move and is never created or lost. A deposit takes its money from a system-owned `EXTERNAL`
-account in the same currency.
+Baza nigdy nie przechowuje salda. Saldo to **suma wpisów danego konta w księdze**. Każda
+operacja to jedna transakcja (`ledger_transaction`) z wpisami, które **sumują się do zera**.
+Pieniądze mogą więc tylko się przemieszczać: nigdy nie powstają ani nie znikają. Wpłata pobiera
+pieniądze z systemowego konta `EXTERNAL` w tej samej walucie.
 
 ```mermaid
 erDiagram
-    users ||--o{ accounts : owns
-    accounts ||--o{ ledger_entries : "has"
-    ledger_transactions ||--|{ ledger_entries : "consists of (sum = 0)"
-    users ||--o{ idempotency_keys : uses
-    ledger_transactions ||--o| idempotency_keys : "result of"
+    users ||--o{ accounts : "posiada"
+    accounts ||--o{ ledger_entries : "ma"
+    ledger_transactions ||--|{ ledger_entries : "składa się z (suma = 0)"
+    users ||--o{ idempotency_keys : "używa"
+    ledger_transactions ||--o| idempotency_keys : "wynik"
 
     accounts {
         uuid id PK
@@ -86,22 +89,23 @@ erDiagram
     }
 ```
 
-The example below shows a deposit of 100.00 PLN followed by a transfer of 25.00 PLN to Bob:
+Przykład: wpłata 100,00 zł, a potem przelew 25,00 zł do Boba.
 
-| transaction | account | amount_minor |
+| transakcja | konto | amount_minor |
 |---|---|---|
-| DEPOSIT | Alice PLN | +10000 |
+| DEPOSIT | Alicja PLN | +10000 |
 | DEPOSIT | EXTERNAL PLN | −10000 |
-| TRANSFER | Alice PLN | −2500 |
+| TRANSFER | Alicja PLN | −2500 |
 | TRANSFER | Bob PLN | +2500 |
 
-After it, Alice has 7500, Bob has 2500 and EXTERNAL has −10000. All entries sum to 0.
+Po tych operacjach Alicja ma 7500, Bob ma 2500, a konto EXTERNAL ma −10000. Wszystkie wpisy
+sumują się do 0.
 
-### A transfer, step by step
+### Przelew krok po kroku
 
 ```mermaid
 sequenceDiagram
-    participant C as Client
+    participant C as Klient
     participant S as Spring Security
     participant L as LedgerController
     participant I as IdempotencyService
@@ -109,49 +113,51 @@ sequenceDiagram
     participant DB as PostgreSQL
 
     C->>S: POST /api/transfers + Bearer JWT + Idempotency-Key
-    S->>S: verify signature, issuer, expiry (else 401)
-    S->>L: authenticated user id
-    L->>L: validate body (else 400)
-    L->>I: execute(user, key, hash(body))
-    Note over I,DB: one database transaction from here
-    I->>DB: INSERT key ... ON CONFLICT DO NOTHING
-    alt key already used
-        DB-->>I: 0 rows (waits if another request holds it)
-        I-->>L: same transactionId, or 422 if the body differs
-    else new key
-        I->>T: transfer(user, from, to, amount)
-        T->>DB: SELECT both accounts FOR UPDATE ORDER BY id
-        T->>T: owner? (404) same currency? (422) enough money? (422)
-        T->>DB: INSERT transaction + 2 entries (−amount, +amount)
-        I->>DB: store transactionId on the key
+    S->>S: sprawdza podpis, wystawcę i ważność (inaczej 401)
+    S->>L: id zalogowanego użytkownika
+    L->>L: walidacja treści żądania (inaczej 400)
+    L->>I: execute(użytkownik, klucz, hash(treść))
+    Note over I,DB: od tego miejsca jedna transakcja bazodanowa
+    I->>DB: INSERT klucza ... ON CONFLICT DO NOTHING
+    alt klucz był już użyty
+        DB-->>I: 0 wierszy (czeka, jeśli inne żądanie trzyma klucz)
+        I-->>L: ten sam transactionId albo 422, jeśli treść jest inna
+    else nowy klucz
+        I->>T: transfer(użytkownik, z, do, kwota)
+        T->>DB: SELECT obu kont FOR UPDATE ORDER BY id
+        T->>T: właściciel? (404) ta sama waluta? (422) dość środków? (422)
+        T->>DB: INSERT transakcji + 2 wpisów (−kwota, +kwota)
+        I->>DB: zapis transactionId przy kluczu
     end
     L-->>C: 201 {transactionId, fromAccountId, toAccountId, amountMinor}
 ```
 
-## Endpoints
+## Endpointy
 
-All endpoints except register, login and health need `Authorization: Bearer <token>`.
+Wszystkie endpointy poza rejestracją, logowaniem i `/actuator/health` wymagają nagłówka
+`Authorization: Bearer <token>`.
 
-| Method | Path | Result |
+| Metoda | Ścieżka | Wynik |
 |---|---|---|
-| `POST` | `/api/auth/register` | 201 `{id, email}`, or 409 if the email is taken |
-| `POST` | `/api/auth/login` | 200 `{accessToken}`, or 401 |
-| `POST` | `/api/accounts` | 201: creates an account in `PLN`, `EUR` or `USD` |
-| `GET` | `/api/accounts` | the caller's accounts with balances |
-| `GET` | `/api/accounts/{id}` | one account, or 404 if it is not the caller's |
-| `POST` | `/api/accounts/{id}/deposits` | 201: adds money from outside the bank |
-| `POST` | `/api/transfers` | 201: moves money; optional `Idempotency-Key` header (UUID) |
-| `GET` | `/api/accounts/{id}/entries?page=0&size=20` | history, newest first, `size` ≤ 100 |
-| `GET` | `/actuator/health` | public health check |
+| `POST` | `/api/auth/register` | 201 `{id, email}` albo 409, jeśli e-mail jest zajęty |
+| `POST` | `/api/auth/login` | 200 `{accessToken}` albo 401 |
+| `POST` | `/api/accounts` | 201: zakłada konto w `PLN`, `EUR` albo `USD` |
+| `GET` | `/api/accounts` | konta zalogowanego użytkownika z saldami |
+| `GET` | `/api/accounts/{id}` | jedno konto albo 404, jeśli nie należy do użytkownika |
+| `POST` | `/api/accounts/{id}/deposits` | 201: wpłata pieniędzy spoza banku |
+| `POST` | `/api/transfers` | 201: przelew; opcjonalny nagłówek `Idempotency-Key` (UUID) |
+| `GET` | `/api/accounts/{id}/entries?page=0&size=20` | historia od najnowszych, `size` ≤ 100 |
+| `GET` | `/actuator/health` | publiczny stan aplikacji |
 
-Amounts are integers in **minor units**: `12345` means 123.45 PLN.
+Kwoty to liczby całkowite w **groszach** (najmniejszych jednostkach waluty): `12345` oznacza
+123,45 zł.
 
 ```bash
 B=http://localhost:8080
 curl -X POST $B/api/auth/register -H 'Content-Type: application/json' \
-     -d '{"email":"alice@example.com","password":"password123"}'
+     -d '{"email":"alicja@example.com","password":"password123"}'
 TOKEN=$(curl -s -X POST $B/api/auth/login -H 'Content-Type: application/json' \
-     -d '{"email":"alice@example.com","password":"password123"}' | jq -r .accessToken)
+     -d '{"email":"alicja@example.com","password":"password123"}' | jq -r .accessToken)
 AUTH="Authorization: Bearer $TOKEN"
 
 FROM=$(curl -s -X POST $B/api/accounts -H "$AUTH" -H 'Content-Type: application/json' \
@@ -167,53 +173,53 @@ curl -X POST $B/api/transfers -H "$AUTH" -H 'Content-Type: application/json' \
 curl "$B/api/accounts/$FROM/entries?page=0&size=20" -H "$AUTH"
 ```
 
-### Status codes
+### Kody odpowiedzi
 
-| Code | When |
+| Kod | Kiedy |
 |---|---|
-| 400 | the request is malformed: missing or invalid field, amount ≤ 0, fraction, out of range, same source and target, bad paging |
-| 401 | the token is missing, tampered or expired, or the login is wrong |
-| 404 | the account does not exist **or belongs to someone else** (the API does not reveal which) |
-| 409 | the email is already registered |
-| 422 | the request is valid but breaks a rule: insufficient funds, currency mismatch, or an `Idempotency-Key` reused with a different body |
+| 400 | żądanie jest źle zbudowane: brak lub błędne pole, kwota ≤ 0, ułamek, wartość poza zakresem, to samo konto po obu stronach przelewu, złe parametry stronicowania |
+| 401 | brak tokenu, token podrobiony lub przeterminowany, albo błędne dane logowania |
+| 404 | konto nie istnieje **albo należy do kogoś innego** (API nie zdradza, który to przypadek) |
+| 409 | e-mail jest już zarejestrowany |
+| 422 | żądanie jest poprawne, ale łamie regułę: brak środków, różne waluty albo `Idempotency-Key` użyty ponownie z inną treścią |
 
-## Design decisions
+## Decyzje projektowe
 
-- **Minor units in a `long`.** The API never uses floating point for money. A JSON value like
-  `10.5` is rejected instead of being truncated, and each operation is capped at 10⁹ PLN so that
-  balance sums stay far from overflow.
-- **Double-entry ledger.** Balances are derived, never stored, so they cannot drift from
-  history. The audit trail comes for free.
-- **Idempotency.** The client sends `Idempotency-Key: <uuid>`. The key and the transfer are
-  written in **one database transaction**:
-  - A retry with the same key and body returns the original result.
-  - The same key with a different body gets 422.
-  - A failed transfer leaves no key behind, so the client can retry it.
-  - Two parallel requests with one key are serialised by the primary key
-    (`INSERT ... ON CONFLICT DO NOTHING`).
-- **Locking order.** A transfer locks both account rows with `SELECT ... FOR UPDATE` in
-  **ascending id order** before it checks the balance.
-  - Concurrent transfers from one account cannot overdraw it.
-  - Two opposite transfers (A→B and B→A) cannot deadlock.
-- **404 instead of 403** for other users' accounts, so that account ids cannot be probed.
-- **Schema by Flyway only.** Hibernate runs with `ddl-auto=validate`.
+- **Grosze w typie `long`.** API nigdy nie używa liczb zmiennoprzecinkowych do pieniędzy.
+  Wartość JSON w rodzaju `10.5` jest odrzucana, a nie obcinana. Pojedyncza operacja ma limit
+  10⁹ zł, żeby suma salda nigdy nie zbliżyła się do przepełnienia.
+- **Księga podwójnego zapisu.** Saldo jest wyliczane, a nie przechowywane, więc nie może się
+  rozjechać z historią. Pełny ślad każdej operacji jest gratis.
+- **Idempotencja.** Klient wysyła nagłówek `Idempotency-Key: <uuid>`. Klucz i przelew są
+  zapisywane w **jednej transakcji bazodanowej**:
+  - ponowienie z tym samym kluczem i tą samą treścią zwraca pierwotny wynik;
+  - ten sam klucz z inną treścią daje 422;
+  - nieudany przelew nie zostawia klucza, więc klient może go ponowić;
+  - dwa równoległe żądania z jednym kluczem wykonują się po kolei dzięki kluczowi głównemu
+    tabeli (`INSERT ... ON CONFLICT DO NOTHING`).
+- **Kolejność blokad.** Przelew blokuje oba wiersze kont przez `SELECT ... FOR UPDATE` w
+  **rosnącej kolejności id**, zanim sprawdzi saldo. Dzięki temu:
+  - równoczesne przelewy z jednego konta nie zejdą poniżej zera;
+  - dwa przeciwne przelewy (A→B i B→A) nie zakleszczą się.
+- **404 zamiast 403** dla cudzych kont, żeby nie dało się sprawdzać, które id kont istnieją.
+- **Schemat bazy tylko przez Flyway.** Hibernate działa w trybie `ddl-auto=validate`.
 
-## Tests
+## Testy
 
-The integration tests run against a real PostgreSQL in Testcontainers, through MockMvc or the
-services directly. They cover:
+Testy integracyjne działają na prawdziwym PostgreSQL w Testcontainers, przez MockMvc albo
+bezpośrednio na serwisach. Obejmują:
 
-- authentication: bad, tampered or expired tokens;
-- ownership;
-- validation of amounts;
-- the ledger summing to zero;
-- transfer rules;
-- concurrency:
-  - 400 opposite transfers;
-  - parallel withdrawals that must not overdraw;
-  - conservation of money;
-- idempotency, including 10 parallel requests with one key;
-- paging.
+- uwierzytelnianie: błędny, podrobiony i przeterminowany token;
+- własność kont;
+- walidację kwot;
+- sumowanie się księgi do zera;
+- reguły przelewów;
+- współbieżność:
+  - 400 przeciwnych przelewów naraz;
+  - równoległe wypłaty, które nie mogą zejść poniżej zera;
+  - zachowanie łącznej ilości pieniędzy;
+- idempotencję, w tym 10 równoległych żądań z jednym kluczem;
+- stronicowanie.
 
-To show that the concurrency tests can fail, they were checked by breaking the code on purpose:
-removing the locks, or locking in the wrong order.
+Żeby pokazać, że testy współbieżności potrafią wykryć błąd, sprawdziłem je, celowo psując kod:
+usuwając blokady albo blokując w złej kolejności.
